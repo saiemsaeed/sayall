@@ -121,6 +121,9 @@ impl Runner for Supervisor {
         if backend == Backend::Wayland
             && let Some((hyprctl, target)) = hyprland_paste_target()?
         {
+            if let Some(chord) = target.x11_chord() {
+                return paste_into_xwayland(&hyprctl, &target, chord);
+            }
             let script = hyprland_paste_script(&target);
             return supervise(&hyprctl, &["eval", &script], None, HYPRLAND_TIMEOUT);
         }
@@ -138,6 +141,39 @@ enum PasteChord {
 struct HyprlandPasteTarget {
     address: String,
     chord: PasteChord,
+    xwayland: bool,
+}
+
+impl HyprlandPasteTarget {
+    fn x11_chord(&self) -> Option<&'static str> {
+        self.xwayland.then_some(match self.chord {
+            PasteChord::CtrlV => "ctrl+v",
+            PasteChord::ShiftInsert => "shift+Insert",
+        })
+    }
+}
+
+fn paste_into_xwayland(
+    hyprctl: &Path,
+    target: &HyprlandPasteTarget,
+    chord: &str,
+) -> io::Result<()> {
+    let xdotool = find_program(&XDOTOOL)?;
+    let deadline = Instant::now() + HYPRLAND_TIMEOUT;
+    let focused = capture_bounded(&xdotool, &["getactivewindow"], 64, deadline)?;
+    let still_active = query_hyprland_target(hyprctl, deadline)?;
+    if !still_active.xwayland
+        || still_active.address != target.address
+        || capture_bounded(&xdotool, &["getactivewindow"], 64, deadline)? != focused
+    {
+        return Err(io::Error::other("active XWayland window changed"));
+    }
+    supervise(
+        &xdotool,
+        &["key", "--clearmodifiers", chord],
+        None,
+        deadline.saturating_duration_since(Instant::now()),
+    )
 }
 
 #[derive(Deserialize)]
@@ -145,6 +181,8 @@ struct HyprlandActiveWindow {
     address: String,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    xwayland: bool,
 }
 
 fn hyprland_paste_target() -> io::Result<Option<(PathBuf, HyprlandPasteTarget)>> {
@@ -152,19 +190,18 @@ fn hyprland_paste_target() -> io::Result<Option<(PathBuf, HyprlandPasteTarget)>>
         return Ok(None);
     }
     let hyprctl = find_program(&HYPRCTL)?;
-    let output = capture_bounded(
-        &hyprctl,
-        &["-j", "activewindow"],
-        16 * 1024,
-        Instant::now() + HYPRLAND_TIMEOUT,
-    )?;
-    let target = parse_hyprland_paste_target(&output).ok_or_else(|| {
+    let target = query_hyprland_target(&hyprctl, Instant::now() + HYPRLAND_TIMEOUT)?;
+    Ok(Some((hyprctl, target)))
+}
+
+fn query_hyprland_target(hyprctl: &Path, deadline: Instant) -> io::Result<HyprlandPasteTarget> {
+    let output = capture_bounded(hyprctl, &["-j", "activewindow"], 16 * 1024, deadline)?;
+    parse_hyprland_paste_target(&output).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "Hyprland returned invalid active-window metadata",
         )
-    })?;
-    Ok(Some((hyprctl, target)))
+    })
 }
 
 fn parse_hyprland_paste_target(output: &[u8]) -> Option<HyprlandPasteTarget> {
@@ -182,6 +219,7 @@ fn parse_hyprland_paste_target(output: &[u8]) -> Option<HyprlandPasteTarget> {
         .any(|tag| tag.trim_end_matches('*') == "terminal");
     Some(HyprlandPasteTarget {
         address: active.address,
+        xwayland: active.xwayland,
         chord: if terminal {
             PasteChord::ShiftInsert
         } else {
@@ -800,6 +838,20 @@ mod tests {
     }
 
     #[test]
+    fn hyprland_uses_x11_only_for_xwayland_and_preserves_the_paste_chord() {
+        for (xwayland, tags, expected) in [
+            (true, r#"["terminal*"]"#, Some("shift+Insert")),
+            (true, "[]", Some("ctrl+v")),
+            (false, r#"["terminal*"]"#, None),
+            (false, "[]", None),
+        ] {
+            let json = format!(r#"{{"address":"0x1234","xwayland":{xwayland},"tags":{tags}}}"#);
+            let target = parse_hyprland_paste_target(json.as_bytes()).unwrap();
+            assert_eq!(target.x11_chord(), expected);
+        }
+    }
+
+    #[test]
     fn hyprland_target_rejects_malformed_or_untrusted_addresses() {
         for json in [
             br#"{}"#.as_slice(),
@@ -815,6 +867,7 @@ mod tests {
     fn hyprland_script_checks_focus_and_sends_ctrl_v_down_then_up() {
         let target = HyprlandPasteTarget {
             address: "0xabc123".into(),
+            xwayland: false,
             chord: PasteChord::CtrlV,
         };
         let script = hyprland_paste_script(&target);
@@ -828,6 +881,7 @@ mod tests {
     fn hyprland_script_uses_shift_insert_for_tagged_terminals() {
         let target = HyprlandPasteTarget {
             address: "0xabc123".into(),
+            xwayland: false,
             chord: PasteChord::ShiftInsert,
         };
         let script = hyprland_paste_script(&target);
