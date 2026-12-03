@@ -661,12 +661,14 @@ Output method `clipboard` copies without inserting. On macOS, `type` inserts
 at the verified original cursor using clipboard-backed `Command+V`; `paste` is
 an explicit name for the same robust macOS behavior. On Linux, `type` passes
 the transcript directly to `wtype` or `xdotool`, while `paste` copies and sends
-one `Ctrl+V` to the field focused at delivery time; Linux does not retain and
-revalidate the recording-start target as macOS does. Terminals commonly reserve
-`Ctrl+V` for literal input and may
-require a user keybinding that maps it to clipboard paste, or can use
-`clipboard` instead. If insertion becomes unsafe or fails, SayAll preserves
-the transcript on the clipboard and reports the fallback.
+a paste shortcut to the window focused at delivery time. Linux does not
+retain and revalidate the recording-start target as macOS does. On Hyprland,
+`paste` uses `Shift+Insert` for windows tagged `terminal` and `Ctrl+V` for
+other windows. It sends the shortcut through `xdotool` for XWayland windows
+and through Hyprland for native Wayland windows. On other Linux desktops,
+`paste` defaults to `Ctrl+V`; terminals that reserve it for literal input may
+need a custom keybinding or `clipboard` mode. If insertion becomes unsafe or
+fails, SayAll preserves the transcript on the clipboard and reports the fallback.
 
 Deepgram region is allow-listed to `global`, `eu`, or `au`. The regional
 endpoint changes data-processing location and network latency without changing

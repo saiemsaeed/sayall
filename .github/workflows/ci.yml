@@ -12,7 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm zig rust ruby python gtk4 gtk4-layer-shell
+        run: pacman -Syu --noconfirm rust ruby python gtk4 gtk4-layer-shell
+      - name: Install Zig 0.16.0
+        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: 0.16.0
       - name: Test Zig daemon and CLI
         run: zig build test
       - name: Test acoustic transcript scoring
