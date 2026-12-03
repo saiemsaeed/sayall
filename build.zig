@@ -3,6 +3,10 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // Zig 0.16's ELF linker cannot handle SFrame relocations in recent
+    // x86_64 glibc startup objects (ziglang/zig#31272). Use LLD for these builds.
+    const use_lld: ?bool = if (target.result.cpu.arch == .x86_64 and
+        target.result.os.tag == .linux and target.result.abi == .gnu) true else null;
     const version_contents = b.build_root.handle.readFileAlloc(
         b.graph.io,
         "VERSION",
@@ -39,6 +43,8 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{
         .name = "sayall",
         .root_module = mod,
+        .use_llvm = use_lld,
+        .use_lld = use_lld,
     });
     b.installArtifact(exe);
 
@@ -122,6 +128,8 @@ pub fn build(b: *std.Build) void {
 
     const unit_tests = b.addTest(.{
         .root_module = mod,
+        .use_llvm = use_lld,
+        .use_lld = use_lld,
     });
     const portable_audio_tests = b.addTest(.{
         .root_module = b.createModule(.{
